@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>resenas-bot · Estado del servicio</title>
+<style>
+  body { font: 15px/1.55 system-ui, -apple-system, sans-serif; background: #f4f5f2; color: #19241f; margin: 0; padding: 28px 18px; }
+  main { max-width: 820px; margin: 0 auto; display: grid; gap: 18px; }
+  section { background: #fff; border: 1px solid #d5dcd4; border-radius: 10px; padding: 20px 22px; }
+  h1 { margin: 0 0 6px; font-size: 1.35rem; }
+  h2 { margin: 0 0 12px; font-size: 1.05rem; }
+  p { margin: 0 0 10px; color: #46544c; }
+  .tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .tag { font-size: 0.8rem; padding: 4px 10px; border-radius: 6px; border: 1px solid #cbd5cc; background: #f8faf8; }
+  .tag.on { border-color: #166534; background: #ecfdf5; color: #166534; font-weight: 600; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 8px; }
+  input { width: 100%; box-sizing: border-box; margin-top: 4px; padding: 8px 10px; border: 1px solid #b5c2b8; border-radius: 6px; font: inherit; }
+  button, a.btn { display: inline-block; padding: 9px 14px; border-radius: 6px; border: 0; background: #193f32; color: #fff; font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; }
+  a.btn.sec { background: #fff; color: #193f32; border: 1px solid #b5c2b8; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e5eae4; }
+  th { color: #526058; font-weight: 600; }
+  code { background: #eef2ee; padding: 2px 5px; border-radius: 4px; font-size: 0.84rem; }
+  .msg { font-size: 0.86rem; color: #193f32; margin-top: 8px; }
+  @media (max-width: 680px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <h1 id="biz">resenas-bot</h1>
+    <p>Servicio local de seguimiento post-cita. Enlace Google Places configurado: <a id="gurl" href="#" target="_blank" rel="noopener">cargando...</a></p>
+    <div class="tags" id="integrations"></div>
+    <p style="margin-top:14px;margin-bottom:0">
+      <a class="btn sec" href="/api/export.csv">Exportar reseñas CSV</a>
+    </p>
+  </section>
+
+  <div class="grid">
+    <section>
+      <h2>1. Registrar cita completada</h2>
+      <p>Equivale a <code>POST /webhook/cita-completada</code>.</p>
+      <form id="f-visit">
+        <label>Nombre <input id="v-name" required value="Laura Méndez"></label>
+        <label>WhatsApp <input id="v-phone" required value="+573001112233"></label>
+        <label>Servicio <input id="v-service" required value="Limpieza dental"></label>
+        <button type="submit">Registrar y enviar check-in</button>
+        <div class="msg" id="m-visit"></div>
+      </form>
+    </section>
+
+    <section>
+      <h2>2. Simular respuesta WhatsApp</h2>
+      <p>Equivale a <code>POST /webhook/whatsapp</code> (payload Meta o plano).</p>
+      <form id="f-reply">
+        <label>WhatsApp <input id="r-phone" required value="+573001112233"></label>
+        <label>Texto recibido <input id="r-text" required value="5 excelente atención"></label>
+        <button type="submit">Procesar respuesta</button>
+        <div class="msg" id="m-reply"></div>
+      </form>
+    </section>
+  </div>
+
+  <section>
+    <h2>Registros recientes</h2>
+    <table>
+      <thead><tr><th>Cliente</th><th>Teléfono</th><th>Servicio</th><th>Estado</th><th>Detalle</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="5">Sin registros todavía.</td></tr></tbody>
+    </table>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Error HTTP");
+  return data;
+}
+async function load() {
+  const d = await api("/api/overview");
+  $("biz").textContent = d.business_name;
+  $("gurl").textContent = d.google_review_url;
+  $("gurl").href = d.google_review_url;
+  const labels = {
+    whatsapp_cloud: "WhatsApp Cloud API",
+    telegram_owner: "Telegram Bot dueño",
+    smtp_email: "SMTP correo fallback",
+    google_calendar_ics: "Google Calendar ICS"
+  };
+  const intBox = $("integrations");
+  intBox.replaceChildren();
+  for (const [k, v] of Object.entries(d.integrations)) {
+    const s = document.createElement("span");
+    s.className = "tag" + (v ? " on" : "");
+    s.textContent = `${labels[k] || k}: ${v ? "conectada" : "modo prueba"}`;
+    intBox.appendChild(s);
+  }
+  const fbMap = Object.fromEntries(d.feedback.map((f) => [f.visit_id, f]));
+  const tb = $("rows");
+  tb.replaceChildren();
+  if (!d.visits.length) {
+    tb.innerHTML = '<tr><td colspan="5">Sin registros todavía.</td></tr>';
+    return;
+  }
+  for (const v of d.visits) {
+    const fb = fbMap[v.visit_id];
+    const tr = document.createElement("tr");
+    const detail = fb ? `${fb.rating}/5 (${fb.route}) — ${fb.comment}` : (v.skip_reason || "—");
+    tr.innerHTML = `<td>${v.customer_name}</td><td>${v.phone}</td><td>${v.service_name}</td><td><code>${v.status}</code></td><td>${detail}</td>`;
+    tb.appendChild(tr);
+  }
+}
+$("f-visit").onsubmit = async (e) => {
+  e.preventDefault();
+  $("m-visit").textContent = "";
+  try {
+    const r = await api("/webhook/cita-completada", {
+      visit_id: "vis-" + Date.now(),
+      customer_name: $("v-name").value.trim(),
+      phone: $("v-phone").value.trim(),
+      service_name: $("v-service").value.trim(),
+      delay_minutes: 0
+    });
+    $("r-phone").value = r.visit.phone;
+    $("m-visit").textContent = `Guardado (${r.visit.status}).`;
+    await load();
+  } catch (err) { $("m-visit").textContent = err.message; }
+};
+$("f-reply").onsubmit = async (e) => {
+  e.preventDefault();
+  $("m-reply").textContent = "";
+  try {
+    const r = await api("/webhook/whatsapp", {
+      phone: $("r-phone").value.trim(),
+      text: $("r-text").value.trim()
+    });
+    const out = r.processed[0];
+    $("m-reply").textContent = out ? `Ruta: ${out.route} → ${out.reply}` : "Sin mensajes.";
+    await load();
+  } catch (err) { $("m-reply").textContent = err.message; }
+};
+load();
+</script>
+</body>
+</html>
