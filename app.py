@@ -606,6 +606,8 @@ def parse_ics_completed_events(ics_text: str, cfg: dict[str, Any], now: float | 
     ts = time.time() if now is None else float(now)
     cutoff = ts - (cfg["delay_minutes"] * 60)
     events: list[dict[str, Any]] = []
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    ics_text = re.sub(r"\n[ \t]", "", ics_text.replace("\r\n", "\n"))
     blocks = re.findall(r"BEGIN:VEVENT(.*?)END:VEVENT", ics_text, flags=re.S)
     for block in blocks:
         uid = re.search(r"^UID:(.+)$", block, flags=re.M)
@@ -614,8 +616,16 @@ def parse_ics_completed_events(ics_text: str, cfg: dict[str, Any], now: float | 
         dtend = re.search(r"^DTEND[^:]*:(\d{8}T\d{6}Z?)$", block, flags=re.M)
         if not uid or not summary or not dtend:
             continue
-        raw_end = dtend.group(1).rstrip("Z")
-        end_dt = dt.datetime.strptime(raw_end, "%Y%m%dT%H%M%S").replace(tzinfo=dt.timezone.utc)
+        if re.search(r"^STATUS:CANCELLED\s*$", block, re.M | re.I):
+            continue
+        end = dtend.group(1)
+        tzid = re.search(r';TZID="?([^;":\n]+)', dtend.group(0))
+        try:
+            zone = (dt.timezone.utc if end.endswith("Z") else
+                    ZoneInfo(tzid.group(1) if tzid else cfg.get("timezone", "UTC")))
+            end_dt = dt.datetime.strptime(end.rstrip("Z"), "%Y%m%dT%H%M%S").replace(tzinfo=zone)
+        except (ValueError, ZoneInfoNotFoundError):
+            continue
         if end_dt.timestamp() > cutoff:
             continue
         blob = f"{summary.group(1)} {desc.group(1) if desc else ''}"

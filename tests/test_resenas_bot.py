@@ -205,5 +205,15 @@ class ReviewsBotTests(unittest.TestCase):
             server.server_close()
 
 
+class CalendarImportTests(unittest.TestCase):
+    def test_calendar_timezones_cancelled_and_invalid_events(self):
+        from datetime import datetime, timezone
+        now=datetime(2026,12,12,17,tzinfo=timezone.utc).timestamp()
+        def event(uid,end,status="CONFIRMED"):
+            return f"BEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:Ana - +573001112233\r\nDTEND;TZID=America/Bogota:{end}\r\nSTATUS:{status}\r\nEND:VEVENT\r\n"
+        feed=event("bad","20261312T110000")+event("late","20261212T130000")+event("cancel","20261212T090000","CANCELLED")+event("done","20261212T100000")
+        assert [r["visit_id"] for r in app.parse_ics_completed_events(feed,{"delay_minutes":0},now)]==["done"]
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
